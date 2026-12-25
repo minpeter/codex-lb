@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
+import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
 import { createElement, type PropsWithChildren, useEffect } from "react";
-import { MemoryRouter, useLocation } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { BrowserRouter, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useConversations } from "@/features/dashboard/hooks/use-conversations";
 import { server } from "@/test/mocks/server";
@@ -34,19 +35,32 @@ function createWrapper(
   initialEntry = "/dashboard",
   onLocationChange?: (search: string) => void,
 ) {
+  window.history.replaceState({}, "", initialEntry);
   return function Wrapper({ children }: PropsWithChildren) {
     return createElement(
       QueryClientProvider,
       { client: queryClient },
       createElement(
-        MemoryRouter,
-        { initialEntries: [initialEntry] },
-        createElement(LocationSpy, { onChange: onLocationChange }),
-        children,
+        BrowserRouter,
+        null,
+        createElement(
+          NuqsAdapter,
+          {
+            defaultOptions: { shallow: false },
+            children: [
+              createElement(LocationSpy, { key: "spy", onChange: onLocationChange }),
+              children,
+            ],
+          },
+        ),
       ),
     );
   };
 }
+
+afterEach(() => {
+  window.history.replaceState({}, "", "/");
+});
 
 describe("useConversations", () => {
   it("maps prefixed URL params into filter state and query key", async () => {
@@ -118,15 +132,17 @@ describe("useConversations", () => {
       result.current.updateFilters({ search: "opencode", offset: 0 });
     });
 
-    await waitFor(() => expect(result.current.filters.search).toBe("opencode"));
-    expect(locationSearch).toContain("overviewTimeframe=30d");
-    // Request-log params must be preserved untouched
-    expect(locationSearch).toContain("search=requestlog");
-    expect(locationSearch).toContain("limit=5");
-    // Conversation params written under prefixed keys
-    expect(locationSearch).toContain("conversationSearch=opencode");
-    // Bare `search=` still refers to the request-log value, not opencode
-    expect(locationSearch).not.toContain("search=opencode");
+    await waitFor(() => {
+      expect(result.current.filters.search).toBe("opencode");
+      expect(locationSearch).toContain("overviewTimeframe=30d");
+      // Request-log params must be preserved untouched
+      expect(locationSearch).toContain("search=requestlog");
+      expect(locationSearch).toContain("limit=5");
+      // Conversation params written under prefixed keys
+      expect(locationSearch).toContain("conversationSearch=opencode");
+      // Bare `search=` still refers to the request-log value, not opencode
+      expect(locationSearch).not.toContain("search=opencode");
+    });
   });
 
   it("resets conversation offset when search changes", async () => {
@@ -172,10 +188,12 @@ describe("useConversations", () => {
       result.current.updateFilters({ search: "opencode", offset: 0 });
     });
 
-    await waitFor(() => expect(result.current.filters.search).toBe("opencode"));
-    // request-log offset must be untouched
-    expect(locationSearch).toContain("offset=40");
-    expect(locationSearch).toContain("conversationOffset=0");
+    await waitFor(() => {
+      expect(result.current.filters.search).toBe("opencode");
+      // request-log offset must be untouched; default conversationOffset (0) is omitted
+      expect(locationSearch).toContain("offset=40");
+      expect(locationSearch).not.toContain("conversationOffset");
+    });
   });
 
   it("supports pagination updates with total/hasMore response", async () => {
@@ -377,8 +395,11 @@ describe("useConversations", () => {
       result.current.updateFilters({ timeframe: "30d", offset: 0 });
     });
 
-    await waitFor(() => expect(result.current.filters.timeframe).toBe("30d"));
-    expect(locationSearch).toContain("conversationTimeframe=30d");
-    expect(locationSearch).toContain("conversationOffset=0");
+    await waitFor(() => {
+      expect(result.current.filters.timeframe).toBe("30d");
+      expect(result.current.filters.offset).toBe(0);
+      expect(locationSearch).toContain("conversationTimeframe=30d");
+      expect(locationSearch).not.toContain("conversationOffset");
+    });
   });
 });

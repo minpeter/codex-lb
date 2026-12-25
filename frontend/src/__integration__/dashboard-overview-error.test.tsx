@@ -239,4 +239,30 @@ describe("dashboard overview error integration", () => {
     releaseRefresh();
     expect((await screen.findAllByText(RECOVERED)).length).toBeGreaterThan(0);
   });
+
+  it("renders only one error banner with Retry when both overview and options requests fail", async () => {
+    server.use(
+      http.get("/api/dashboard/overview", () =>
+        HttpResponse.json(
+          { error: { code: "outage", message: "Request failed" } },
+          { status: 503 },
+        ),
+      ),
+      http.get("/api/request-logs/options", () =>
+        HttpResponse.json(
+          { error: { code: "outage", message: "Request failed" } },
+          { status: 503 },
+        ),
+      ),
+    );
+
+    window.history.pushState({}, "", "/dashboard");
+    renderWithProviders(<App />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText("Request failed")).toHaveLength(1);
+    });
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
 });

@@ -1,6 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import {
+  parseAsInteger,
+  parseAsNativeArrayOf,
+  parseAsString,
+  parseAsStringLiteral,
+  useQueryStates,
+} from "nuqs";
+import { useCallback, useMemo } from "react";
 
 import {
   getRequestLogOptions,
@@ -22,6 +28,22 @@ const DEFAULT_FILTER_STATE: FilterState = {
   offset: 0,
 };
 
+const REQUEST_LOG_TIMEFRAME_VALUES = ["all", "1h", "24h", "7d"] as const;
+
+const requestLogQueryParsers = {
+  search: parseAsString.withDefault(DEFAULT_FILTER_STATE.search),
+  timeframe: parseAsStringLiteral(REQUEST_LOG_TIMEFRAME_VALUES).withDefault(
+    DEFAULT_FILTER_STATE.timeframe,
+  ),
+  accountId: parseAsNativeArrayOf(parseAsString).withDefault([]),
+  apiKeyId: parseAsNativeArrayOf(parseAsString).withDefault([]),
+  modelOption: parseAsNativeArrayOf(parseAsString).withDefault([]),
+  status: parseAsNativeArrayOf(parseAsString).withDefault([]),
+  conversationId: parseAsString,
+  limit: parseAsInteger.withDefault(DEFAULT_FILTER_STATE.limit),
+  offset: parseAsInteger.withDefault(DEFAULT_FILTER_STATE.offset),
+};
+
 export function requestLogFiltersApplied(filters: FilterState): boolean {
   return (
     filters.search.trim() !== "" ||
@@ -34,85 +56,31 @@ export function requestLogFiltersApplied(filters: FilterState): boolean {
   );
 }
 
-const REQUEST_LOG_PARAM_KEYS = [
-  "search",
-  "timeframe",
-  "accountId",
-  "apiKeyId",
-  "modelOption",
-  "status",
-  "conversationId",
-  "limit",
-  "offset",
-] as const;
-
-function parseNumber(value: string | null, fallback: number): number {
-  if (value === null) {
-    return fallback;
-  }
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function parseFilterState(params: URLSearchParams): FilterState {
-  const candidate = {
-    search: params.get("search") ?? "",
-    timeframe: params.get("timeframe") ?? "all",
-    accountIds: params.getAll("accountId"),
-    apiKeyIds: params.getAll("apiKeyId"),
-    modelOptions: params.getAll("modelOption"),
-    statuses: params.getAll("status"),
-    conversationId: params.get("conversationId") || null,
-    limit: parseNumber(params.get("limit"), DEFAULT_FILTER_STATE.limit),
-    offset: parseNumber(params.get("offset"), DEFAULT_FILTER_STATE.offset),
-  };
-  const parsed = FilterStateSchema.safeParse(candidate);
-  if (parsed.success) {
-    return parsed.data;
-  }
-  return DEFAULT_FILTER_STATE;
-}
-
-function writeFilterState(state: FilterState, base?: URLSearchParams): URLSearchParams {
-  const params = new URLSearchParams(base);
-  for (const key of REQUEST_LOG_PARAM_KEYS) {
-    params.delete(key);
-  }
-  if (state.search) {
-    params.set("search", state.search);
-  }
-  if (state.timeframe !== "all") {
-    params.set("timeframe", state.timeframe);
-  }
-  for (const value of state.accountIds) {
-    params.append("accountId", value);
-  }
-  for (const value of state.apiKeyIds) {
-    params.append("apiKeyId", value);
-  }
-  for (const value of state.modelOptions) {
-    params.append("modelOption", value);
-  }
-  for (const value of state.statuses) {
-    params.append("status", value);
-  }
-  if (state.conversationId) {
-    params.set("conversationId", state.conversationId);
-  }
-  params.set("limit", String(state.limit));
-  params.set("offset", String(state.offset));
-  return params;
-}
-
 export type UseRequestLogsOptions = {
   enabled?: boolean;
 };
 
 export function useRequestLogs(options: UseRequestLogsOptions = {}) {
   const enabled = options.enabled ?? true;
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [queryFilters, setQueryFilters] = useQueryStates(requestLogQueryParsers, {
+    clearOnDefault: true,
+  });
 
-  const filters = useMemo(() => parseFilterState(searchParams), [searchParams]);
+  const filters = useMemo<FilterState>(() => {
+    const candidate = {
+      search: queryFilters.search,
+      timeframe: queryFilters.timeframe,
+      accountIds: queryFilters.accountId,
+      apiKeyIds: queryFilters.apiKeyId,
+      modelOptions: queryFilters.modelOption,
+      statuses: queryFilters.status,
+      conversationId: queryFilters.conversationId || null,
+      limit: queryFilters.limit,
+      offset: queryFilters.offset,
+    };
+    const parsed = FilterStateSchema.safeParse(candidate);
+    return parsed.success ? parsed.data : DEFAULT_FILTER_STATE;
+  }, [queryFilters]);
   const filtersApplied = requestLogFiltersApplied(filters);
   const timeframe = filters.timeframe === "all" ? undefined : filters.timeframe;
   const listFilters = useMemo<RequestLogsListFilters>(
@@ -200,13 +168,50 @@ export function useRequestLogs(options: UseRequestLogsOptions = {}) {
     refetch: refetchOptions,
   };
 
-  const updateFilters = (patch: Partial<FilterState>) => {
-    const nextState: FilterState = {
-      ...filters,
-      ...patch,
-    };
-    setSearchParams(writeFilterState(nextState, searchParams));
-  };
+  const updateFilters = useCallback(
+    (patch: Partial<FilterState>) => {
+      const next: Partial<{
+        search: string | null;
+        timeframe: FilterState["timeframe"] | null;
+        accountId: string[] | null;
+        apiKeyId: string[] | null;
+        modelOption: string[] | null;
+        status: string[] | null;
+        conversationId: string | null;
+        limit: number | null;
+        offset: number | null;
+      }> = {};
+      if (patch.search !== undefined) {
+        next.search = patch.search;
+      }
+      if (patch.timeframe !== undefined) {
+        next.timeframe = patch.timeframe;
+      }
+      if (patch.accountIds !== undefined) {
+        next.accountId = patch.accountIds;
+      }
+      if (patch.apiKeyIds !== undefined) {
+        next.apiKeyId = patch.apiKeyIds;
+      }
+      if (patch.modelOptions !== undefined) {
+        next.modelOption = patch.modelOptions;
+      }
+      if (patch.statuses !== undefined) {
+        next.status = patch.statuses;
+      }
+      if (patch.conversationId !== undefined) {
+        next.conversationId = patch.conversationId || null;
+      }
+      if (patch.limit !== undefined) {
+        next.limit = patch.limit;
+      }
+      if (patch.offset !== undefined) {
+        next.offset = patch.offset;
+      }
+      void setQueryFilters(next);
+    },
+    [setQueryFilters],
+  );
 
   return {
     filters,

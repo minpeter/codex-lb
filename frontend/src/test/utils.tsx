@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, type RenderOptions, type RenderResult } from "@testing-library/react";
+import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
 import type { ReactElement, ReactNode } from "react";
 import { BrowserRouter } from "react-router-dom";
 
@@ -25,7 +26,9 @@ type ProvidersProps = {
 function Providers({ children, queryClient }: ProvidersProps) {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>{children}</BrowserRouter>
+      <BrowserRouter>
+        <NuqsAdapter defaultOptions={{ shallow: false }}>{children}</NuqsAdapter>
+      </BrowserRouter>
     </QueryClientProvider>
   );
 }

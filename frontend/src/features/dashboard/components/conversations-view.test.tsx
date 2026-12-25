@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
+import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
 import { createElement, type PropsWithChildren } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -72,7 +73,7 @@ describe("ConversationsView", () => {
         createElement(
           MemoryRouter,
           { initialEntries: ["/dashboard?view=conversations&conversationTimeframe=7d"] },
-          children,
+          createElement(NuqsAdapter, { defaultOptions: { shallow: false }, children }),
         ),
       );
 

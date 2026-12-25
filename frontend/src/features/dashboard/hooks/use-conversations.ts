@@ -1,12 +1,16 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import {
+  parseAsInteger,
+  parseAsString,
+  parseAsStringLiteral,
+  useQueryStates,
+} from "nuqs";
+import { useCallback, useMemo } from "react";
 
 import { getConversations, type ConversationListFilters } from "@/features/dashboard/api";
 import {
   DEFAULT_CONVERSATION_TIMEFRAME,
   ConversationFilterStateSchema,
-  parseConversationTimeframe,
   type ConversationFilterState,
 } from "@/features/dashboard/schemas";
 
@@ -17,61 +21,16 @@ const DEFAULT_CONVERSATION_FILTER_STATE: ConversationFilterState = {
   timeframe: DEFAULT_CONVERSATION_TIMEFRAME,
 };
 
-const CONVERSATION_PARAM_KEYS = [
-  "conversationSearch",
-  "conversationLimit",
-  "conversationOffset",
-  "conversationTimeframe",
-] as const;
+const CONVERSATION_TIMEFRAME_VALUES = ["1d", "7d", "30d"] as const;
 
-function parseNumber(value: string | null, fallback: number): number {
-  if (value === null) {
-    return fallback;
-  }
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function parseConversationFilterState(params: URLSearchParams): ConversationFilterState {
-  const candidate = {
-    search: params.get("conversationSearch") ?? "",
-    limit: parseNumber(
-      params.get("conversationLimit"),
-      DEFAULT_CONVERSATION_FILTER_STATE.limit,
-    ),
-    offset: parseNumber(
-      params.get("conversationOffset"),
-      DEFAULT_CONVERSATION_FILTER_STATE.offset,
-    ),
-    timeframe: parseConversationTimeframe(params.get("conversationTimeframe")),
-  };
-  const parsed = ConversationFilterStateSchema.safeParse(candidate);
-  if (parsed.success) {
-    return parsed.data;
-  }
-  return DEFAULT_CONVERSATION_FILTER_STATE;
-}
-
-function writeConversationFilterState(
-  state: ConversationFilterState,
-  base?: URLSearchParams,
-): URLSearchParams {
-  const params = new URLSearchParams(base);
-  for (const key of CONVERSATION_PARAM_KEYS) {
-    params.delete(key);
-  }
-  if (state.search) {
-    params.set("conversationSearch", state.search);
-  }
-  params.set("conversationLimit", String(state.limit));
-  params.set("conversationOffset", String(state.offset));
-  if (state.timeframe === DEFAULT_CONVERSATION_TIMEFRAME) {
-    params.delete("conversationTimeframe");
-  } else {
-    params.set("conversationTimeframe", state.timeframe);
-  }
-  return params;
-}
+const conversationQueryParsers = {
+  conversationSearch: parseAsString.withDefault(DEFAULT_CONVERSATION_FILTER_STATE.search),
+  conversationLimit: parseAsInteger.withDefault(DEFAULT_CONVERSATION_FILTER_STATE.limit),
+  conversationOffset: parseAsInteger.withDefault(DEFAULT_CONVERSATION_FILTER_STATE.offset),
+  conversationTimeframe: parseAsStringLiteral(CONVERSATION_TIMEFRAME_VALUES).withDefault(
+    DEFAULT_CONVERSATION_TIMEFRAME,
+  ),
+};
 
 export type UseConversationsOptions = {
   enabled?: boolean;
@@ -79,12 +38,20 @@ export type UseConversationsOptions = {
 
 export function useConversations(options: UseConversationsOptions = {}) {
   const enabled = options.enabled ?? true;
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [queryFilters, setQueryFilters] = useQueryStates(conversationQueryParsers, {
+    clearOnDefault: true,
+  });
 
-  const filters = useMemo(
-    () => parseConversationFilterState(searchParams),
-    [searchParams],
-  );
+  const filters = useMemo<ConversationFilterState>(() => {
+    const candidate = {
+      search: queryFilters.conversationSearch,
+      limit: queryFilters.conversationLimit,
+      offset: queryFilters.conversationOffset,
+      timeframe: queryFilters.conversationTimeframe,
+    };
+    const parsed = ConversationFilterStateSchema.safeParse(candidate);
+    return parsed.success ? parsed.data : DEFAULT_CONVERSATION_FILTER_STATE;
+  }, [queryFilters]);
 
   const listFilters = useMemo<ConversationListFilters>(
     () => ({
@@ -134,18 +101,30 @@ export function useConversations(options: UseConversationsOptions = {}) {
     refetch,
   };
 
-  const updateFilters = (
-    patch: Partial<ConversationFilterState>,
-    mutateParams?: (params: URLSearchParams) => void,
-  ) => {
-    const nextState: ConversationFilterState = {
-      ...filters,
-      ...patch,
-    };
-    const params = writeConversationFilterState(nextState, searchParams);
-    mutateParams?.(params);
-    setSearchParams(params);
-  };
+  const updateFilters = useCallback(
+    (patch: Partial<ConversationFilterState>) => {
+      const next: Partial<{
+        conversationSearch: string | null;
+        conversationLimit: number | null;
+        conversationOffset: number | null;
+        conversationTimeframe: ConversationFilterState["timeframe"] | null;
+      }> = {};
+      if (patch.search !== undefined) {
+        next.conversationSearch = patch.search;
+      }
+      if (patch.limit !== undefined) {
+        next.conversationLimit = patch.limit;
+      }
+      if (patch.offset !== undefined) {
+        next.conversationOffset = patch.offset;
+      }
+      if (patch.timeframe !== undefined) {
+        next.conversationTimeframe = patch.timeframe;
+      }
+      void setQueryFilters(next);
+    },
+    [setQueryFilters],
+  );
 
   return {
     filters,
