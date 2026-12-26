@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
+import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
 import { createElement, type PropsWithChildren, useEffect } from "react";
 import {
-  MemoryRouter,
+  BrowserRouter,
   useLocation,
   useNavigate,
   type NavigateFunction,
 } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { requestLogFiltersApplied, useRequestLogs } from "@/features/dashboard/hooks/use-request-logs";
 import { server } from "@/test/mocks/server";
@@ -51,19 +52,36 @@ function createWrapper(
   onLocationChange?: (search: string) => void,
   onNavigateReady?: (navigate: NavigateFunction) => void,
 ) {
+  window.history.replaceState({}, "", initialEntry);
   return function Wrapper({ children }: PropsWithChildren) {
     return createElement(
       QueryClientProvider,
       { client: queryClient },
       createElement(
-        MemoryRouter,
-        { initialEntries: [initialEntry] },
-        createElement(LocationSpy, { onChange: onLocationChange, onNavigateReady }),
-        children,
+        BrowserRouter,
+        null,
+        createElement(
+          NuqsAdapter,
+          {
+            defaultOptions: { shallow: false },
+            children: [
+              createElement(LocationSpy, {
+                key: "spy",
+                onChange: onLocationChange,
+                onNavigateReady,
+              }),
+              children,
+            ],
+          },
+        ),
       ),
     );
   };
 }
+
+afterEach(() => {
+  window.history.replaceState({}, "", "/");
+});
 
 describe("useRequestLogs", () => {
   it("keeps symbolic timeframes stable across refetch despite browser clock skew", async () => {
@@ -175,9 +193,11 @@ describe("useRequestLogs", () => {
       result.current.updateFilters({ search: "quota" });
     });
 
-    await waitFor(() => expect(result.current.filters.search).toBe("quota"));
-    expect(locationSearch).toContain("overviewTimeframe=30d");
-    expect(locationSearch).toContain("search=quota");
+    await waitFor(() => {
+      expect(result.current.filters.search).toBe("quota");
+      expect(locationSearch).toContain("overviewTimeframe=30d");
+      expect(locationSearch).toContain("search=quota");
+    });
   });
 
   it("keeps filtered-empty semantics while clearing a filter", async () => {
@@ -503,17 +523,21 @@ describe("useRequestLogs", () => {
       result.current.updateFilters({ conversationId: "conv_preserve", offset: 0 });
     });
 
-    await waitFor(() => expect(result.current.filters.conversationId).toBe("conv_preserve"));
-    expect(locationSearch).toContain("overviewTimeframe=30d");
-    expect(locationSearch).toContain("conversationId=conv_preserve");
+    await waitFor(() => {
+      expect(result.current.filters.conversationId).toBe("conv_preserve");
+      expect(locationSearch).toContain("overviewTimeframe=30d");
+      expect(locationSearch).toContain("conversationId=conv_preserve");
+    });
 
     act(() => {
       result.current.updateFilters({ conversationId: null, offset: 0 });
     });
 
-    await waitFor(() => expect(result.current.filters.conversationId).toBeNull());
-    expect(locationSearch).toContain("overviewTimeframe=30d");
-    expect(locationSearch).not.toContain("conversationId");
+    await waitFor(() => {
+      expect(result.current.filters.conversationId).toBeNull();
+      expect(locationSearch).toContain("overviewTimeframe=30d");
+      expect(locationSearch).not.toContain("conversationId");
+    });
   });
 
   it("writes and clears conversationId in browser URL", async () => {

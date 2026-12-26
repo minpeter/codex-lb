@@ -1,6 +1,7 @@
+import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Columns3, RefreshCw, RotateCcw } from "lucide-react";
 
@@ -40,12 +41,12 @@ import { useRequestLogs } from "@/features/dashboard/hooks/use-request-logs";
 import { REQUEST_LOG_COLUMN_OPTIONS } from "@/features/dashboard/request-log-columns";
 import { buildDashboardView } from "@/features/dashboard/utils";
 import {
+  DEFAULT_CONVERSATION_TIMEFRAME,
+  DEFAULT_DASHBOARD_VIEW,
   DEFAULT_OVERVIEW_TIMEFRAME,
-  parseDashboardView,
-  parseConversationTimeframe,
-  parseOverviewTimeframe,
   type AccountSummary,
   type ConversationTimeframe,
+  type DashboardView,
   type OverviewTimeframe,
 } from "@/features/dashboard/schemas";
 import { useDashboardPreferencesStore } from "@/hooks/use-dashboard-preferences";
@@ -56,6 +57,20 @@ import { formatModelLabel, formatCurrency, formatSlug } from "@/utils/formatters
 import { usePrivacyStore } from "@/hooks/use-privacy";
 
 const MODEL_OPTION_DELIMITER = ":::";
+const TIMEFRAME_VALUES = ["1d", "7d", "30d"] as const;
+const DASHBOARD_VIEW_VALUES = ["request-logs", "conversations"] as const;
+
+const overviewTimeframeParser = parseAsStringLiteral(TIMEFRAME_VALUES)
+  .withDefault(DEFAULT_OVERVIEW_TIMEFRAME)
+  .withOptions({ clearOnDefault: true });
+
+const conversationTimeframeParser = parseAsStringLiteral(TIMEFRAME_VALUES)
+  .withDefault(DEFAULT_CONVERSATION_TIMEFRAME)
+  .withOptions({ clearOnDefault: true });
+
+const dashboardViewParser = parseAsStringLiteral(DASHBOARD_VIEW_VALUES)
+  .withDefault(DEFAULT_DASHBOARD_VIEW)
+  .withOptions({ clearOnDefault: true });
 
 type RetainedDashboardLoadError = {
   timeframe: OverviewTimeframe;
@@ -73,7 +88,6 @@ export function DashboardPage() {
   } = useRequestLogTablePreferences();
   const resolvedLanguage = i18n.resolvedLanguage;
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const isDark = useThemeStore((s) => s.theme === "dark");
   const showAccountBurnrate = useDashboardPreferencesStore((s) => s.accountBurnrateEnabled);
@@ -85,27 +99,25 @@ export function DashboardPage() {
   const initialized = useAuthStore((state) => state.initialized);
   const role = useAuthStore((state) => state.role);
   const isAdmin = initialized && role === "admin";
-  const overviewTimeframe = useMemo(
-    () => parseOverviewTimeframe(searchParams.get("overviewTimeframe")),
-    [searchParams],
+  const [overviewTimeframe, setOverviewTimeframe] = useQueryState(
+    "overviewTimeframe",
+    overviewTimeframeParser,
   );
-  const conversationTimeframe = useMemo(
-    () => parseConversationTimeframe(searchParams.get("conversationTimeframe")),
-    [searchParams],
+  const [conversationTimeframe] = useQueryState(
+    "conversationTimeframe",
+    conversationTimeframeParser,
   );
-  const requestedDashboardView = useMemo(
-    () => parseDashboardView(searchParams.get("view")),
-    [searchParams],
+  const [requestedDashboardView, setRequestedDashboardView] = useQueryState(
+    "view",
+    dashboardViewParser,
   );
-  const dashboardView = isAdmin ? requestedDashboardView : "request-logs";
+  const dashboardView: DashboardView = isAdmin ? requestedDashboardView : "request-logs";
   useEffect(() => {
-    if (!initialized || isAdmin || searchParams.get("view") !== "conversations") {
+    if (!initialized || isAdmin || requestedDashboardView !== "conversations") {
       return;
     }
-    const next = new URLSearchParams(searchParams);
-    next.delete("view");
-    setSearchParams(next, { replace: true });
-  }, [initialized, isAdmin, searchParams, setSearchParams]);
+    void setRequestedDashboardView(null, { history: "replace" });
+  }, [initialized, isAdmin, requestedDashboardView, setRequestedDashboardView]);
   // Conversation stats must follow the timeframe restored for the active
   // view, including when that state came from a bookmarked URL.
   const dashboardTimeframe =
@@ -138,15 +150,9 @@ export function DashboardPage() {
 
   const handleOverviewTimeframeChange = useCallback(
     (timeframe: OverviewTimeframe) => {
-      const next = new URLSearchParams(searchParams);
-      if (timeframe === DEFAULT_OVERVIEW_TIMEFRAME) {
-        next.delete("overviewTimeframe");
-      } else {
-        next.set("overviewTimeframe", timeframe);
-      }
-      setSearchParams(next);
+      void setOverviewTimeframe(timeframe);
     },
-    [searchParams, setSearchParams],
+    [setOverviewTimeframe],
   );
 
   const handleConversationTimeframeChange = useCallback(
@@ -161,15 +167,9 @@ export function DashboardPage() {
       if (nextView === "conversations" && !isAdmin) {
         return;
       }
-      const next = new URLSearchParams(searchParams);
-      if (nextView === "request-logs") {
-        next.delete("view");
-      } else {
-        next.set("view", nextView);
-      }
-      setSearchParams(next);
+      void setRequestedDashboardView(nextView);
     },
-    [isAdmin, searchParams, setSearchParams],
+    [isAdmin, setRequestedDashboardView],
   );
 
   const handleAccountAction = useCallback(
@@ -385,10 +385,13 @@ export function DashboardPage() {
       : null);
   const overviewRetryBusy =
     dashboardQuery.isFetching || overviewRetryTimeframe === dashboardTimeframe;
-  const errorMessage =
-    (overview ? dashboardLoadError : null) ||
-    (dashboardView === "request-logs" && optionsQuery.error instanceof Error && optionsQuery.error.message) ||
-    null;
+  const optionsErrorMessage =
+    dashboardView === "request-logs" && optionsQuery.error instanceof Error
+      ? optionsQuery.error.message
+      : null;
+  // When !view, the single terminal status card below already surfaces the
+  // load failure with a Retry action; avoid stacking a duplicate top-level alert.
+  const errorMessage = view ? dashboardLoadError || optionsErrorMessage : null;
 
   return (
     <div className="animate-fade-in-up space-y-8">
@@ -450,6 +453,9 @@ export function DashboardPage() {
                 message: displayedDashboardLoadError ?? "Request failed",
               });
               setOverviewRetryTimeframe(retryTimeframe);
+              if (optionsErrorMessage) {
+                void optionsQuery.refetch();
+              }
               void dashboardQuery.refetch().finally(() => {
                 setOverviewRetryTimeframe((current) =>
                   current === retryTimeframe ? null : current,

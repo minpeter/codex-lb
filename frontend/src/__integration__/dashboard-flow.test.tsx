@@ -2,8 +2,9 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
+import { NuqsAdapter } from "nuqs/adapters/react-router/v7";
 import { BrowserRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import App from "@/App";
 import {
@@ -29,6 +30,10 @@ if (!HTMLElement.prototype.scrollIntoView) {
 }
 
 const REQUEST_LOG_OUTAGE_MESSAGE = "forced request-log outage";
+
+beforeAll(async () => {
+  await import("@/features/dashboard/components/dashboard-page");
+}, 60_000);
 
 afterEach(() => {
   queryClient.clear();
@@ -216,7 +221,9 @@ describe("dashboard flow integration", () => {
     const { container } = render(
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <App />
+          <NuqsAdapter defaultOptions={{ shallow: false }}>
+            <App />
+          </NuqsAdapter>
         </BrowserRouter>
       </QueryClientProvider>,
     );
